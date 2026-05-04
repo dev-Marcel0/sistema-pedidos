@@ -1,0 +1,1181 @@
+dado o seguinte projecto backend:
+C:\Users\Programmer\Desktop\PEDIDO\Pedidos-backend>
+│   .env
+│   build.sh
+│   db.sqlite3
+│   manage.py
+│   render.yaml
+│
+├───accounts
+│   │   admin.py
+│   │   apps.py
+│   │   models.py
+│   │   serializers.py
+│   │   tests.py
+│   │   urls.py
+│   │   views.py
+│   │   __init__.py
+│   │
+│   ├───migrations
+│   │   │   0001_initial.py
+│   │   │   0002_alter_user_options_user_email_verified_and_more.py
+│   │   │   __init__.py
+│   │   │
+│   │   └───__pycache__
+│   │           0001_initial.cpython-314.pyc
+│   │           0002_alter_user_options_user_email_verified_and_more.cpython-314.pyc
+│   │           __init__.cpython-314.pyc
+│   │
+│   └───__pycache__
+│           admin.cpython-314.pyc
+│           apps.cpython-314.pyc
+│           models.cpython-314.pyc
+│           urls.cpython-314.pyc
+│           views.cpython-314.pyc
+│           __init__.cpython-314.pyc
+│
+├───core
+│   │   asgi.py
+│   │   requirements..txt
+│   │   settings.py
+│   │   urls.py
+│   │   wsgi.py
+│   │   __init__.py
+│   │
+│   └───__pycache__
+│           settings.cpython-314.pyc
+│           urls.cpython-314.pyc
+│           wsgi.cpython-314.pyc
+│           __init__.cpython-314.pyc
+│
+└───pedidos
+    │   admin.py
+    │   apps.py
+    │   models.py
+    │   serializers.py
+    │   tests.py
+    │   urls.py
+    │   views.py
+    │   __init__.py
+    │
+    ├───migrations
+    │   │   0001_initial.py
+    │   │   __init__.py
+    │   │
+    │   └───__pycache__
+    │           0001_initial.cpython-314.pyc
+    │           __init__.cpython-314.pyc
+    │
+    └───__pycache__
+            admin.cpython-314.pyc
+            apps.cpython-314.pyc
+            models.cpython-314.pyc
+            urls.cpython-314.pyc
+            views.cpython-314.pyc
+            __init__.cpython-314.pyc
+
+de um projecto sobre um sistema feito para o seguinte deescricao:
+E um sistema que tem a funcao de converter os pedidos feitos a mao para saidas em um internato de uma faculdade, ao inves de se pedir via documentos fisicos sera usado esse sistema para se realizar esses pedidos.
+fluxo do sistema:
+estudante: faz um pedido e envia para o DITE (Departamento da faculdade)
+os users do DITE: recebe todos os pedidos feito por todos os estudantes e avalia os pedidos (recusa, encaminha e ou aceita caso os administradores estejam ocupados ou fique muito tempo sem resposta dos administradores) encaminha a Direcao.
+Direcao: recebe os pedidos avaliados pelo DITE e tambem os responde (Aceitar ou Recusar).
+
+os ficheiros que tenho no projecto sao os seguintes:
+accounts/
+admin.py:
+# accounts/admin.py
+from django.contrib import admin
+from django.contrib.auth.admin import UserAdmin
+from .models import User
+
+@admin.register(User)
+class CustomUserAdmin(UserAdmin):
+    list_display = ['email', 'username', 'first_name', 'last_name', 'role', 'is_active']
+    list_filter = ['role', 'is_active']
+    search_fields = ['email', 'username', 'first_name', 'last_name']
+    ordering = ['email']
+    
+    fieldsets = (
+        (None, {'fields': ('email', 'username', 'password')}),
+        ('Informações Pessoais', {'fields': ('first_name', 'last_name', 'phone', 'foto')}),
+        ('Curso', {'fields': ('curso', 'classe', 'ano_ingresso')}),
+        ('Permissões', {'fields': ('role', 'is_active', 'is_staff', 'is_superuser')}),
+        ('Segurança', {'fields': ('two_factor_enabled', 'login_attempts', 'locked_until')}),
+        ('Datas', {'fields': ('last_login', 'created_at', 'updated_at')}),
+    )
+    
+    readonly_fields = ['created_at', 'updated_at', 'last_login']
+    
+    add_fieldsets = (
+        (None, {
+            'classes': ('wide',),
+            'fields': ('email', 'username', 'password1', 'password2', 'role', 'first_name', 'last_name'),
+        }),
+    )
+apps.py:
+from django.apps import AppConfig
+
+
+class AccountsConfig(AppConfig):
+    name = 'accounts'
+
+models.py:
+from django.db import models
+from django.contrib.auth.models import AbstractUser
+from django.utils import timezone
+from datetime import timedelta
+import pyotp
+import secrets
+
+class User(AbstractUser):
+    ROLE_CHOICES = [
+        ('ADMIN', 'Administrador'),
+        ('DIRECAO', 'Direção'),
+        ('DITE', 'DITE'),
+        ('ESTUDANTE', 'Estudante'),
+    ]
+    
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='ESTUDANTE')
+    email = models.EmailField(unique=True)
+    phone = models.CharField(max_length=20, blank=True, null=True)
+    curso = models.CharField(max_length=100, blank=True, null=True)
+    classe = models.CharField(max_length=50, blank=True, null=True)
+    ano_ingresso = models.IntegerField(null=True, blank=True)
+    foto = models.ImageField(upload_to='fotos/', null=True, blank=True)
+    
+    # 2FA
+    two_factor_enabled = models.BooleanField(default=True)  # Sempre ativo para estudantes
+    two_factor_secret = models.CharField(max_length=32, blank=True, null=True)
+    two_factor_code = models.CharField(max_length=6, blank=True, null=True)
+    two_factor_expires = models.DateTimeField(null=True, blank=True)
+    
+    # Segurança
+    login_attempts = models.IntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    last_login_ip = models.GenericIPAddressField(null=True, blank=True)
+    email_verified = models.BooleanField(default=False)
+    verification_token = models.CharField(max_length=100, blank=True, null=True)
+    
+    # Datas
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    USERNAME_FIELD = 'email'
+    REQUIRED_FIELDS = ['username', 'first_name', 'last_name']
+    
+    class Meta:
+        db_table = 'users'
+        verbose_name = 'Usuário'
+        verbose_name_plural = 'Usuários'
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.get_full_name()} ({self.get_role_display()})"
+    
+    def generate_2fa_code(self):
+        """Gera código 2FA seguro"""
+        if not self.two_factor_secret:
+            self.two_factor_secret = pyotp.random_base32()
+        
+        totp = pyotp.TOTP(self.two_factor_secret, interval=600)  # 10 minutos
+        code = totp.now()
+        
+        self.two_factor_code = code
+        self.two_factor_expires = timezone.now() + timedelta(minutes=10)
+        self.save()
+        
+        return code
+    
+    def verify_2fa_code(self, code):
+        """Verifica código 2FA"""
+        if not self.two_factor_code or not self.two_factor_expires:
+            return False
+        
+        if timezone.now() > self.two_factor_expires:
+            self.two_factor_code = None
+            self.two_factor_expires = None
+            self.save()
+            return False
+        
+        if self.two_factor_code != code:
+            return False
+        
+        # Código correto - limpar
+        self.two_factor_code = None
+        self.two_factor_expires = None
+        self.save()
+        
+        return True
+    
+    def is_locked(self):
+        """Verifica se conta está bloqueada"""
+        if self.locked_until and timezone.now() < self.locked_until:
+            return True
+        return False
+    
+    def increment_login_attempts(self):
+        """Incrementa tentativas de login falhadas"""
+        self.login_attempts += 1
+        
+        # Bloquear após 5 tentativas
+        if self.login_attempts >= 5:
+            self.locked_until = timezone.now() + timedelta(minutes=15)
+            self.login_attempts = 0
+        
+        self.save()
+    
+    def reset_login_attempts(self):
+        """Reseta tentativas de login"""
+        self.login_attempts = 0
+        self.locked_until = None
+        self.save()
+
+serializers.py:
+from rest_framework import serializers
+from django.contrib.auth.password_validation import validate_password
+from django.core.validators import validate_email
+from .models import User
+import re
+
+class UserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ['id', 'username', 'email', 'first_name', 'last_name', 
+                  'role', 'curso', 'classe', 'ano_ingresso', 'two_factor_enabled']
+        read_only_fields = ['id', 'role']
+
+class RegisterSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, required=True, validators=[validate_password])
+    password2 = serializers.CharField(write_only=True, required=True)
+    
+    class Meta:
+        model = User
+        fields = ['username', 'email', 'password', 'password2', 'first_name', 
+                  'last_name', 'curso', 'classe', 'ano_ingresso']
+    
+    def validate_email(self, value):
+        """Valida email"""
+        if User.objects.filter(email=value).exists():
+            raise serializers.ValidationError("Este email já está registado.")
+        return value
+    
+    def validate_password(self, value):
+        """Valida força da senha"""
+        if len(value) < 8:
+            raise serializers.ValidationError("A senha deve ter pelo menos 8 caracteres.")
+        if not re.search(r'[A-Z]', value):
+            raise serializers.ValidationError("A senha deve conter pelo menos uma letra maiúscula.")
+        if not re.search(r'[a-z]', value):
+            raise serializers.ValidationError("A senha deve conter pelo menos uma letra minúscula.")
+        if not re.search(r'[0-9]', value):
+            raise serializers.ValidationError("A senha deve conter pelo menos um número.")
+        return value
+    
+    def validate(self, data):
+        if data['password'] != data['password2']:
+            raise serializers.ValidationError({"password2": "As senhas não coincidem."})
+        return data
+    
+    def create(self, validated_data):
+        validated_data.pop('password2')
+        password = validated_data.pop('password')
+        
+        user = User.objects.create(
+            role='ESTUDANTE',  # Sempre ESTUDANTE
+            two_factor_enabled=True,  # 2FA sempre ativo
+            **validated_data
+        )
+        user.set_password(password)
+        user.save()
+        
+        return user
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True)
+    password = serializers.CharField(required=True)
+
+class TwoFactorSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True)
+    code = serializers.CharField(required=True, max_length=6, min_length=6)
+
+class PasswordResetSerializer(serializers.Serializer):
+    email = serializers.EmailField(required=True)
+
+class PasswordChangeSerializer(serializers.Serializer):
+    old_password = serializers.CharField(required=True)
+    new_password = serializers.CharField(required=True, validators=[validate_password])
+
+urls.py:
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    # Autenticação
+    path('auth/register/', views.register_view, name='register'),
+    path('auth/login/', views.login_view, name='login'),
+    path('auth/verify-2fa/', views.verify_2fa_view, name='verify_2fa'),
+    path('auth/logout/', views.logout_view, name='logout'),
+    
+    # Usuário
+    path('user/me/', views.user_me, name='user_me'),
+]
+
+views.py:
+from django.shortcuts import render
+from django.contrib.auth import authenticate
+from django.views.decorators.csrf import csrf_exempt
+from django.utils.decorators import method_decorator
+from django.http import JsonResponse
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework import status
+from rest_framework_simplejwt.tokens import RefreshToken
+from django.core.mail import send_mail
+from django.utils import timezone
+from datetime import timedelta
+import random
+import json
+
+from .models import User
+
+# Função para gerar código 2FA
+def gerar_codigo_2fa():
+    return str(random.randint(100000, 999999))
+
+# Função para enviar email com código 2FA
+def enviar_email_2fa(email, codigo):
+    try:
+        send_mail(
+            'Código de Verificação 2FA',
+            f'Seu código de acesso é: {codigo}\nVálido por 10 minutos.',
+            'noreply@escola.com',
+            [email],
+            fail_silently=False,
+        )
+        return True
+    except Exception as e:
+        print(f"Erro ao enviar email: {e}")
+        # Em desenvolvimento, apenas mostra no console
+        print(f"\n=== CÓDIGO 2FA: {codigo} ===\n")
+        return True
+
+# Função para gerar tokens JWT
+def get_tokens_for_user(user):
+    refresh = RefreshToken.for_user(user)
+    return {
+        'refresh': str(refresh),
+        'access': str(refresh.access_token),
+        'user': {
+            'id': user.id,
+            'username': user.username,
+            'email': user.email,
+            'role': user.role,
+            'nome': user.get_full_name(),
+        }
+    }
+
+# ========== VIEWS DE AUTENTICAÇÃO ==========
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def login_view(request):
+    """Login do usuário"""
+    try:
+        email = request.data.get('email')
+        password = request.data.get('password')
+        
+        if not email or not password:
+            return Response({
+                'error': 'Email e senha são obrigatórios'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Autenticar usuário
+        user = authenticate(username=email, password=password)
+        
+        if not user:
+            return Response({
+                'error': 'Email ou senha inválidos'
+            }, status=status.HTTP_401_UNAUTHORIZED)
+        
+        # Se 2FA está ativado
+        if user.two_factor_enabled:
+            codigo = gerar_codigo_2fa()
+            user.two_factor_code = codigo
+            user.two_factor_expires = timezone.now() + timedelta(minutes=10)
+            user.save()
+            
+            # Enviar email
+            enviar_email_2fa(user.email, codigo)
+            
+            return Response({
+                'require_2fa': True,
+                'email': user.email,
+                'message': 'Código 2FA enviado para seu email'
+            })
+        
+        # Login normal (sem 2FA)
+        tokens = get_tokens_for_user(user)
+        return Response(tokens)
+        
+    except Exception as e:
+        return Response({
+            'error': str(e)
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def verify_2fa_view(request):
+    """Verificar código 2FA"""
+    try:
+        email = request.data.get('email')
+        codigo = request.data.get('code')
+        
+        if not email or not codigo:
+            return Response({
+                'error': 'Email e código são obrigatórios'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return Response({
+                'error': 'Usuário não encontrado'
+            }, status=status.HTTP_404_NOT_FOUND)
+        
+        # Verificar código
+        if not user.two_factor_code:
+            return Response({
+                'error': 'Nenhum código 2FA solicitado'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if timezone.now() > user.two_factor_expires:
+            return Response({
+                'error': 'Código 2FA expirado'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if user.two_factor_code != codigo:
+            return Response({
+                'error': 'Código 2FA inválido'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Código correto - limpar e gerar tokens
+        user.two_factor_code = None
+        user.two_factor_expires = None
+        user.save()
+        
+        tokens = get_tokens_for_user(user)
+        return Response(tokens)
+        
+    except Exception as e:
+        return Response({
+            'error': str(e)
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def register_view(request):
+    """Registrar novo usuário (apenas estudantes)"""
+    try:
+        username = request.data.get('username')
+        email = request.data.get('email')
+        password = request.data.get('password')
+        curso = request.data.get('curso', '')
+        classe = request.data.get('classe', '')
+        
+        if not username or not email or not password:
+            return Response({
+                'error': 'Username, email e senha são obrigatórios'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Verificar se email já existe
+        if User.objects.filter(email=email).exists():
+            return Response({
+                'error': 'Este email já está registrado'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Criar usuário
+        user = User.objects.create(
+            username=username,
+            email=email,
+            role='ESTUDANTE',
+            curso=curso,
+            classe=classe
+        )
+        user.set_password(password)
+        user.save()
+        
+        tokens = get_tokens_for_user(user)
+        return Response(tokens, status=status.HTTP_201_CREATED)
+        
+    except Exception as e:
+        return Response({
+            'error': str(e)
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def user_me(request):
+    """Dados do usuário logado"""
+    user = request.user
+    return Response({
+        'id': user.id,
+        'username': user.username,
+        'email': user.email,
+        'role': user.role,
+        'nome': user.get_full_name(),
+        'curso': user.curso,
+        'classe': user.classe,
+        'ano_ingresso': user.ano_ingresso,
+        'two_factor_enabled': user.two_factor_enabled,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def logout_view(request):
+    """Logout do usuário"""
+    try:
+        refresh_token = request.data.get('refresh')
+        if refresh_token:
+            token = RefreshToken(refresh_token)
+            token.blacklist()
+        return Response({'message': 'Logout realizado com sucesso'})
+    except Exception as e:
+        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+core/
+asgi.py:
+"""
+ASGI config for core project.
+
+It exposes the ASGI callable as a module-level variable named ``application``.
+
+For more information on this file, see
+https://docs.djangoproject.com/en/6.0/howto/deployment/asgi/
+"""
+
+import os
+
+from django.core.asgi import get_asgi_application
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
+
+application = get_asgi_application()
+
+settings.py:
+from pathlib import Path
+from datetime import timedelta
+import os
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+# ========================
+# SEGURANÇA
+# ========================
+SECRET_KEY = 'django-insecure-change-this-key-in-production-12345'
+DEBUG = True
+ALLOWED_HOSTS = ['127.0.0.1', 'localhost', '*']
+
+# ========================
+# APPS
+# ========================
+INSTALLED_APPS = [
+    'django.contrib.admin',
+    'django.contrib.auth',
+    'django.contrib.contenttypes',
+    'django.contrib.sessions',
+    'django.contrib.messages',
+    'django.contrib.staticfiles',
+
+    # Third party
+    'rest_framework',
+    'rest_framework_simplejwt',
+    'corsheaders',
+    'rest_framework.authtoken',
+
+    # Local
+    'accounts',
+    'pedidos',
+]
+
+# ========================
+# MIDDLEWARE
+# ========================
+MIDDLEWARE = [
+    'corsheaders.middleware.CorsMiddleware',
+    'django.middleware.security.SecurityMiddleware',
+    'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.common.CommonMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'django.contrib.messages.middleware.MessageMiddleware',
+    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+]
+
+# ========================
+# CORS (Vite porta 5173)
+# ========================
+CORS_ALLOWED_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+CORS_ALLOW_CREDENTIALS = True
+
+# ========================
+# URLS / TEMPLATES
+# ========================
+ROOT_URLCONF = 'core.urls'
+
+TEMPLATES = [
+    {
+        'BACKEND': 'django.template.backends.django.DjangoTemplates',
+        'DIRS': [],
+        'APP_DIRS': True,
+        'OPTIONS': {
+            'context_processors': [
+                'django.template.context_processors.debug',
+                'django.template.context_processors.request',
+                'django.contrib.auth.context_processors.auth',
+                'django.contrib.messages.context_processors.messages',
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = 'core.wsgi.application'
+
+# ========================
+# BASE DE DADOS
+# ========================
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
+    }
+}
+
+# ========================
+# USER CUSTOMIZADO
+# ========================
+AUTH_USER_MODEL = 'accounts.User'
+
+# ========================
+# PASSWORDS
+# ========================
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator', 'OPTIONS': {'min_length': 8}},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
+
+# ========================
+# INTERNACIONALIZAÇÃO
+# ========================
+LANGUAGE_CODE = 'pt-pt'
+TIME_ZONE = 'Africa/Maputo'
+USE_I18N = True
+USE_TZ = True
+
+# ========================
+# STATIC / MEDIA
+# ========================
+STATIC_URL = 'static/'
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+
+MEDIA_URL = '/media/'
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+
+# ========================
+# DJANGO REST FRAMEWORK
+# ========================
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': (
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ),
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
+    ),
+}
+
+# ========================
+# JWT
+# ========================
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': True,
+    'AUTH_HEADER_TYPES': ('Bearer',),
+}
+
+# ========================
+# EMAIL (Console no dev)
+# ========================
+EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+# Descomenta para usar Gmail em produção:
+EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+EMAIL_HOST = 'smtp.gmail.com'
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True
+EMAIL_HOST_USER = 'ADERITOHARE11@gmail.com'
+EMAIL_HOST_PASSWORD = 'lfnrdxrotysktrng'
+
+# ========================
+# DEFAULT AUTO FIELD
+# ========================
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+urls.py:
+from django.contrib import admin
+from django.urls import path, include
+from django.conf import settings
+from django.conf.urls.static import static
+
+urlpatterns = [
+    path('admin/', admin.site.urls),
+    path('api/', include('accounts.urls')),  # URLs de autenticação
+    path('api/', include('pedidos.urls')),   # URLs de pedidos
+]
+
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+wsgi.py:
+"""
+WSGI config for core project.
+
+It exposes the WSGI callable as a module-level variable named ``application``.
+
+For more information on this file, see
+https://docs.djangoproject.com/en/6.0/howto/deployment/wsgi/
+"""
+
+import os
+
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
+
+application = get_wsgi_application()
+
+pedidos/
+admin.py:
+from django.contrib import admin
+
+# Register your models here.
+
+apps.py:
+from django.apps import AppConfig
+
+
+class PedidosConfig(AppConfig):
+    name = 'pedidos'
+
+models.py:
+from django.db import models
+from django.conf import settings
+
+class EstadoPedido(models.TextChoices):
+    PENDENTE_DITE = 'PENDENTE_DITE', 'Verde - Pendente DITE'
+    PENDENTE_DIRECAO = 'PENDENTE_DIRECAO', 'Amarelo - Pendente Direção'
+    PENDENTE_ADMIN = 'PENDENTE_ADMIN', 'Vermelho - Pendente Admin'
+    APROVADO = 'APROVADO', 'Aprovado'
+    REJEITADO = 'REJEITADO', 'Rejeitado'
+
+class TipoPedido(models.TextChoices):
+    MEDICOS = 'medicos', 'Médicos'
+    OUTROS = 'outros', 'Outros'
+    DOCUMENTOS = 'documentos', 'Documentos'
+    ESCOLA = 'escola', 'Sugerido pela Escola'
+    COLETIVA = 'coletiva', 'Saída Coletiva'
+
+class Pedido(models.Model):
+    estudante = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='pedidos'
+    )
+    tipo = models.CharField(max_length=20, choices=TipoPedido.choices)
+    motivo = models.TextField()
+    data_saida = models.DateTimeField()
+    hora_saida = models.TimeField()
+    
+    estado = models.CharField(
+        max_length=20,
+        choices=EstadoPedido.choices,
+        default=EstadoPedido.PENDENTE_DITE
+    )
+    responsavel_atual = models.CharField(
+        max_length=20,
+        choices=[('DITE', 'DITE'), ('DIRECAO', 'Direção'), ('ADMIN', 'Admin')],
+        default='DITE'
+    )
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        db_table = 'pedidos'
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"Pedido {self.id} - {self.estudante}"
+
+class HistoricoPedido(models.Model):
+    pedido = models.ForeignKey(Pedido, on_delete=models.CASCADE, related_name='historico')
+    acao = models.CharField(max_length=100)
+    de_responsavel = models.CharField(max_length=20)
+    para_responsavel = models.CharField(max_length=20)
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True
+    )
+    data = models.DateTimeField(auto_now_add=True)
+    comentario = models.TextField(blank=True)
+    
+    class Meta:
+        db_table = 'historico_pedidos'
+        ordering = ['-data']
+    
+    def __str__(self):
+        return f"{self.acao} - {self.data}"
+
+serializers.py:
+# Criar pedidos/serializers.py
+from rest_framework import serializers
+from .models import Pedido, HistoricoPedido
+
+class HistoricoSerializer(serializers.ModelSerializer):
+    usuario_nome = serializers.CharField(source='usuario.get_full_name', read_only=True)
+    
+    class Meta:
+        model = HistoricoPedido
+        fields = '__all__'
+
+class PedidoSerializer(serializers.ModelSerializer):
+    historico = HistoricoSerializer(many=True, read_only=True)
+    estudante_nome = serializers.CharField(source='estudante.get_full_name', read_only=True)
+    estudante_curso = serializers.CharField(source='estudante.curso', read_only=True)
+    
+    class Meta:
+        model = Pedido
+        fields = '__all__'
+        read_only_fields = ['estudante', 'estado', 'responsavel_atual']
+
+tests.py:
+from django.test import TestCase
+
+# Create your tests here.
+
+urls.py:
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path('pedidos/', views.listar_pedidos, name='listar_pedidos'),
+    path('pedidos/criar/', views.criar_pedido, name='criar_pedido'),
+    path('pedidos/<int:pedido_id>/', views.detalhe_pedido, name='detalhe_pedido'),
+    path('pedidos/<int:pedido_id>/aprovar/', views.aprovar_pedido, name='aprovar_pedido'),
+    path('pedidos/<int:pedido_id>/rejeitar/', views.rejeitar_pedido, name='rejeitar_pedido'),
+    path('pedidos/<int:pedido_id>/passar/', views.passar_responsabilidade, name='passar_responsabilidade'),
+]
+
+views.py:
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework import status
+from django.shortcuts import get_object_or_404
+
+from .models import Pedido, HistoricoPedido, EstadoPedido
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def listar_pedidos(request):
+    """Listar pedidos baseado na role"""
+    user = request.user
+    
+    # Filtrar por estado (query param)
+    estado_filtro = request.GET.get('estado', None)
+    
+    # Estudante vê apenas seus pedidos
+    if user.role == 'ESTUDANTE':
+        pedidos = Pedido.objects.filter(estudante=user)
+    else:
+        pedidos = Pedido.objects.all()
+    
+    # Aplicar filtro de estado
+    if estado_filtro:
+        pedidos = pedidos.filter(estado=estado_filtro)
+    
+    # Serializar
+    dados = []
+    for pedido in pedidos.order_by('-created_at'):
+        dados.append({
+            'id': pedido.id,
+            'tipo': pedido.tipo,
+            'motivo': pedido.motivo,
+            'data_saida': pedido.data_saida.strftime('%d/%m/%Y'),
+            'hora_saida': pedido.hora_saida.strftime('%H:%M'),
+            'estado': pedido.estado,
+            'responsavel_atual': pedido.responsavel_atual,
+            'estudante_nome': pedido.estudante.get_full_name() or pedido.estudante.username,
+            'estudante_curso': pedido.estudante.curso,
+            'estudante_classe': pedido.estudante.classe,
+            'created_at': pedido.created_at.strftime('%d/%m/%Y %H:%M'),
+        })
+    
+    return Response(dados)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def criar_pedido(request):
+    """Criar novo pedido (apenas estudantes)"""
+    user = request.user
+    
+    if user.role != 'ESTUDANTE':
+        return Response({'error': 'Apenas estudantes podem criar pedidos'}, 
+                       status=status.HTTP_403_FORBIDDEN)
+    
+    try:
+        pedido = Pedido.objects.create(
+            estudante=user,
+            tipo=request.data.get('tipo'),
+            motivo=request.data.get('motivo'),
+            data_saida=request.data.get('data_saida'),
+            hora_saida=request.data.get('hora_saida'),
+        )
+        
+        # Registrar histórico
+        HistoricoPedido.objects.create(
+            pedido=pedido,
+            acao='Pedido criado',
+            de_responsavel='ESTUDANTE',
+            para_responsavel='DITE',
+            usuario=user
+        )
+        
+        return Response({
+            'id': pedido.id,
+            'message': 'Pedido criado com sucesso'
+        }, status=status.HTTP_201_CREATED)
+        
+    except Exception as e:
+        return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def detalhe_pedido(request, pedido_id):
+    """Ver detalhes de um pedido"""
+    pedido = get_object_or_404(Pedido, id=pedido_id)
+    
+    # Verificar permissão
+    user = request.user
+    if user.role == 'ESTUDANTE' and pedido.estudante != user:
+        return Response({'error': 'Sem permissão'}, status=status.HTTP_403_FORBIDDEN)
+    
+    # Histórico
+    historico = []
+    for h in pedido.historico.all():
+        historico.append({
+            'acao': h.acao,
+            'de_responsavel': h.de_responsavel,
+            'para_responsavel': h.para_responsavel,
+            'usuario': h.usuario.get_full_name() if h.usuario else 'Sistema',
+            'data': h.data.strftime('%d/%m/%Y %H:%M'),
+            'comentario': h.comentario,
+        })
+    
+    # Determinar ações disponíveis
+    acoes = []
+    pode_decidir = False
+    pode_passar = False
+    
+    if user.role == 'ADMIN':
+        pode_decidir = True
+    elif user.role == 'DIRECAO' and pedido.responsavel_atual in ['DITE', 'DIRECAO']:
+        pode_decidir = True
+        if pedido.responsavel_atual == 'DIRECAO':
+            pode_passar = True
+    elif user.role == 'DITE' and pedido.responsavel_atual == 'DITE':
+        pode_decidir = True
+        pode_passar = True
+    
+    if pode_decidir:
+        acoes.append('aprovar')
+        acoes.append('rejeitar')
+    if pode_passar:
+        acoes.append('passar')
+    
+    return Response({
+        'id': pedido.id,
+        'tipo': pedido.tipo,
+        'motivo': pedido.motivo,
+        'data_saida': pedido.data_saida.strftime('%d/%m/%Y'),
+        'hora_saida': pedido.hora_saida.strftime('%H:%M'),
+        'estado': pedido.estado,
+        'responsavel_atual': pedido.responsavel_atual,
+        'estudante_nome': pedido.estudante.get_full_name(),
+        'estudante_curso': pedido.estudante.curso,
+        'estudante_classe': pedido.estudante.classe,
+        'created_at': pedido.created_at.strftime('%d/%m/%Y %H:%M'),
+        'historico': historico,
+        'acoes_disponiveis': acoes,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def aprovar_pedido(request, pedido_id):
+    """Aprovar pedido"""
+    pedido = get_object_or_404(Pedido, id=pedido_id)
+    user = request.user
+    
+    # Verificar permissão
+    pode = False
+    if user.role == 'ADMIN':
+        pode = True
+    elif user.role == 'DIRECAO' and pedido.responsavel_atual in ['DITE', 'DIRECAO']:
+        pode = True
+    elif user.role == 'DITE' and pedido.responsavel_atual == 'DITE':
+        pode = True
+    
+    if not pode:
+        return Response({'error': 'Sem permissão para aprovar'}, 
+                       status=status.HTTP_403_FORBIDDEN)
+    
+    # Registrar histórico
+    HistoricoPedido.objects.create(
+        pedido=pedido,
+        acao=f'{user.role} aprovou',
+        de_responsavel=pedido.responsavel_atual,
+        para_responsavel='FINAL',
+        usuario=user
+    )
+    
+    # Atualizar pedido
+    pedido.estado = EstadoPedido.APROVADO
+    pedido.save()
+    
+    return Response({'message': 'Pedido aprovado com sucesso'})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def rejeitar_pedido(request, pedido_id):
+    """Rejeitar pedido"""
+    pedido = get_object_or_404(Pedido, id=pedido_id)
+    user = request.user
+    
+    # Mesma verificação de aprovar
+    pode = False
+    if user.role == 'ADMIN':
+        pode = True
+    elif user.role == 'DIRECAO' and pedido.responsavel_atual in ['DITE', 'DIRECAO']:
+        pode = True
+    elif user.role == 'DITE' and pedido.responsavel_atual == 'DITE':
+        pode = True
+    
+    if not pode:
+        return Response({'error': 'Sem permissão para rejeitar'}, 
+                       status=status.HTTP_403_FORBIDDEN)
+    
+    HistoricoPedido.objects.create(
+        pedido=pedido,
+        acao=f'{user.role} rejeitou',
+        de_responsavel=pedido.responsavel_atual,
+        para_responsavel='FINAL',
+        usuario=user
+    )
+    
+    pedido.estado = EstadoPedido.REJEITADO
+    pedido.save()
+    
+    return Response({'message': 'Pedido rejeitado'})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def passar_responsabilidade(request, pedido_id):
+    """Passar responsabilidade para próximo nível"""
+    pedido = get_object_or_404(Pedido, id=pedido_id)
+    user = request.user
+    
+    # Verificar se pode passar
+    pode_passar = False
+    if user.role == 'DITE' and pedido.responsavel_atual == 'DITE':
+        pode_passar = True
+    elif user.role == 'DIRECAO' and pedido.responsavel_atual == 'DIRECAO':
+        pode_passar = True
+    elif user.role == 'ADMIN' and pedido.responsavel_atual in ['DITE', 'DIRECAO']:
+        pode_passar = True
+    
+    if not pode_passar:
+        return Response({'error': 'Sem permissão para transferir'}, 
+                       status=status.HTTP_403_FORBIDDEN)
+    
+    # Definir próximo responsável
+    proximo = {
+        'DITE': 'DIRECAO',
+        'DIRECAO': 'ADMIN',
+    }
+    
+    if pedido.responsavel_atual not in proximo:
+        return Response({'error': 'Não é possível transferir'}, 
+                       status=status.HTTP_400_BAD_REQUEST)
+    
+    novo_responsavel = proximo[pedido.responsavel_atual]
+    novo_estado = {
+        'DIRECAO': EstadoPedido.PENDENTE_DIRECAO,
+        'ADMIN': EstadoPedido.PENDENTE_ADMIN,
+    }
+    
+    # Registrar histórico
+    HistoricoPedido.objects.create(
+        pedido=pedido,
+        acao=f'Transferido de {pedido.responsavel_atual} para {novo_responsavel}',
+        de_responsavel=pedido.responsavel_atual,
+        para_responsavel=novo_responsavel,
+        usuario=user
+    )
+    
+    # Atualizar pedido
+    pedido.responsavel_atual = novo_responsavel
+    pedido.estado = novo_estado[novo_responsavel]
+    pedido.save()
+    
+    return Response({'message': f'Responsabilidade transferida para {novo_responsavel}'})
+
+manage.py:
+#!/usr/bin/env python
+"""Django's command-line utility for administrative tasks."""
+import os
+import sys
+
+
+def main():
+    """Run administrative tasks."""
+    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings')
+    try:
+        from django.core.management import execute_from_command_line
+    except ImportError as exc:
+        raise ImportError(
+            "Couldn't import Django. Are you sure it's installed and "
+            "available on your PYTHONPATH environment variable? Did you "
+            "forget to activate a virtual environment?"
+        ) from exc
+    execute_from_command_line(sys.argv)
+
+
+if __name__ == '__main__':
+    main()
